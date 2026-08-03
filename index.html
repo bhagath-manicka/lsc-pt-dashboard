@@ -442,19 +442,30 @@
         </div>
       </div>
 
-      <!-- 16-week trend -->
-      <div class="card">
-        <div class="card-header">16-Week Inflow Trend</div>
-        <div class="card-body">
-          <div style="display:flex;align-items:flex-end;gap:5px;height:80px;margin-bottom:8px">
-            <!-- Sparkline bars -->
-            <div id="sparkline" style="display:flex;align-items:flex-end;gap:4px;width:100%;height:80px"></div>
-          </div>
-          <p style="font-size:12px;color:var(--mgray);margin-bottom:12px">Weeks W10–W25 (Mar–Aug 2026)</p>
-          <div class="alert-box warn">
-            <div class="alert-icon">📈</div>
-            <div class="alert-body"><strong>Sustained high demand:</strong> Inflow has held above 80/week for 4 consecutive weeks (W22–W25). This week: <strong>122 cases</strong> — highest of the year. At 1.6 cases/day/engineer, this requires <strong>15+ FTEs</strong> vs current 8-engineer team.</div>
-          </div>
+    </div>
+
+    <!-- Full-width WoW chart -->
+    <div class="card" style="margin-bottom:24px">
+      <div class="card-header">
+        Week-over-Week Volume Trend — W10 to W25 (Mar–Aug 2026)
+        <span class="badge" style="margin-left:auto">Hover bars for details</span>
+      </div>
+      <div class="card-body" style="padding:20px 24px">
+        <!-- Legend -->
+        <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px;font-size:13px;font-weight:600">
+          <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#00A1E0;vertical-align:middle;margin-right:6px"></span>Inflow</span>
+          <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#2ECC71;vertical-align:middle;margin-right:6px"></span>Closed</span>
+          <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#F59E0B;vertical-align:middle;margin-right:6px"></span>Backlog</span>
+          <span style="margin-left:auto;color:var(--mgray);font-weight:400">W25 = Jul 26–Aug 1, 2026 (current week — highlighted red)</span>
+        </div>
+        <!-- Tooltip -->
+        <div id="wow-tooltip" style="display:none;position:fixed;background:var(--navy);color:white;font-size:12px;padding:10px 14px;border-radius:8px;pointer-events:none;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.3);line-height:1.8"></div>
+        <!-- Chart canvas -->
+        <canvas id="wowChart" style="width:100%;height:260px;display:block;cursor:crosshair"></canvas>
+        <div style="display:flex;justify-content:space-between;margin-top:6px;font-size:10px;color:var(--mgray)" id="wow-week-labels"></div>
+        <div class="alert-box warn" style="margin-top:16px">
+          <div class="alert-icon">📈</div>
+          <div class="alert-body"><strong>Sustained high demand:</strong> Inflow has held above 80/week for 4 consecutive weeks (W22–W25). This week: <strong>122 cases</strong> — highest of the year. At 1.6 cases/day/engineer, this requires <strong>15+ FTEs</strong> vs current 8-engineer team.</div>
         </div>
       </div>
     </div>
@@ -976,29 +987,175 @@ function showTab(name) {
   event.target.classList.add('active');
 }
 
-// ── Sparkline ──
+// ── Week-over-Week Interactive Chart ──
 (function() {
-  const vals = [27,59,66,55,27,44,71,62,48,48,46,64,83,94,83,122];
-  const weeks = ['W10','W11','W12','W13','W14','W15','W16','W17','W18','W19','W20','W21','W22','W23','W24','W25'];
-  const max = Math.max(...vals);
-  const container = document.getElementById('sparkline');
-  if (!container) return;
-  vals.forEach((v, i) => {
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;flex:1;gap:3px';
-    const bar = document.createElement('div');
-    const pct = Math.round((v / max) * 100);
-    const isLast = i === vals.length - 1;
-    bar.style.cssText = `width:100%;height:${pct}%;border-radius:3px 3px 0 0;background:${isLast ? '#EF4444' : '#00A1E0'};min-height:4px;transition:height .6s ease`;
-    bar.title = `${weeks[i]}: ${v} cases`;
-    const lbl = document.createElement('div');
-    lbl.style.cssText = 'font-size:9px;color:#9CA3AF;white-space:nowrap;transform:rotate(-45deg);transform-origin:center;margin-top:2px';
-    lbl.textContent = i % 4 === 0 || isLast ? weeks[i] : '';
-    wrap.appendChild(bar);
-    wrap.appendChild(lbl);
-    container.appendChild(wrap);
+  const weeks   = ['W10','W11','W12','W13','W14','W15','W16','W17','W18','W19','W20','W21','W22','W23','W24','W25'];
+  const dates   = ['Mar 8','Mar 15','Mar 22','Mar 29','Apr 5','Apr 12','Apr 19','Apr 26','May 3','May 10','May 17','May 24','May 31','Jun 28','Jul 19','Jul 26'];
+  const inflow  = [27, 59, 66, 55, 27, 44, 71, 62, 48, 48, 46, 64, 83, 94, 83, 122];
+  const closed  = [24, 52, 60, 51, 25, 40, 68, 59, 44, 45, 42, 61, 79, 90, 135, 137];
+  const backlog = [42, 65, 80, 92, 95, 105,112,118,128,135,142,150,162,178,198,251];
+
+  const canvas = document.getElementById('wowChart');
+  if (!canvas) return;
+
+  // Set physical pixel size
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width  = rect.width * window.devicePixelRatio;
+    canvas.height = 260 * window.devicePixelRatio;
+    canvas.style.width  = rect.width + 'px';
+    canvas.style.height = '260px';
+    draw();
+  }
+
+  // Build week labels row
+  const labelsEl = document.getElementById('wow-week-labels');
+  if (labelsEl) {
+    labelsEl.innerHTML = weeks.map((w,i) =>
+      `<span style="flex:1;text-align:center;${i===weeks.length-1?'color:#EF4444;font-weight:700':''}">${w}</span>`
+    ).join('');
+  }
+
+  const COLORS = { inflow:'#00A1E0', closed:'#2ECC71', backlog:'#F59E0B', current:'#EF4444' };
+  const PAD = { top: 28, right: 20, bottom: 12, left: 44 };
+  let hoverIdx = -1;
+
+  function draw() {
+    const dpr = window.devicePixelRatio;
+    const W = canvas.width, H = canvas.height;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+
+    const chartW = W - (PAD.left + PAD.right) * dpr;
+    const chartH = H - (PAD.top + PAD.bottom) * dpr;
+    const n = weeks.length;
+    const allVals = [...inflow, ...closed, ...backlog];
+    const maxVal = Math.max(...allVals);
+    const minVal = 0;
+    const range = maxVal - minVal;
+
+    const barGroup = chartW / n;
+    const barW = barGroup * 0.22;
+    const gap  = barGroup * 0.04;
+
+    function xPos(i, b) { return PAD.left * dpr + i * barGroup + b * (barW + gap) + gap; }
+    function yPos(v)     { return PAD.top * dpr + chartH - ((v - minVal) / range) * chartH; }
+
+    // Grid lines
+    ctx.strokeStyle = '#E5E7EB';
+    ctx.lineWidth = dpr;
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    const ticks = [0, 50, 100, 150, 200, 250];
+    ticks.forEach(t => {
+      if (t > maxVal) return;
+      const y = yPos(t);
+      ctx.beginPath();
+      ctx.moveTo(PAD.left * dpr, y);
+      ctx.lineTo(W - PAD.right * dpr, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#9CA3AF';
+      ctx.font = `${10 * dpr}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.fillText(t, (PAD.left - 4) * dpr, y + 3 * dpr);
+      ctx.setLineDash([4 * dpr, 4 * dpr]);
+    });
+    ctx.setLineDash([]);
+
+    // Hover highlight column
+    if (hoverIdx >= 0) {
+      ctx.fillStyle = 'rgba(0,161,224,0.07)';
+      ctx.fillRect(xPos(hoverIdx, 0) - gap, PAD.top * dpr, barGroup, chartH);
+    }
+
+    // Bars — 3 per week: inflow, closed, backlog
+    const series = [
+      { data: inflow,  color: COLORS.inflow },
+      { data: closed,  color: COLORS.closed },
+      { data: backlog, color: COLORS.backlog },
+    ];
+
+    series.forEach((s, si) => {
+      s.data.forEach((v, i) => {
+        const isLast = i === n - 1;
+        const x = xPos(i, si);
+        const y = yPos(v);
+        const h = yPos(0) - y;
+        // bar
+        ctx.fillStyle = isLast
+          ? (si === 0 ? '#EF4444' : si === 1 ? '#16A34A' : '#D97706')
+          : s.color + (hoverIdx === i ? 'FF' : 'CC');
+        ctx.beginPath();
+        ctx.roundRect(x, y, barW, h, [2 * dpr, 2 * dpr, 0, 0]);
+        ctx.fill();
+        // value label on hover
+        if (hoverIdx === i) {
+          ctx.fillStyle = '#111827';
+          ctx.font = `bold ${9 * dpr}px 'Segoe UI', sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(v, x + barW / 2, y - 4 * dpr);
+        }
+      });
+    });
+
+    // Backlog trend line
+    ctx.strokeStyle = COLORS.backlog;
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.setLineDash([5 * dpr, 3 * dpr]);
+    ctx.beginPath();
+    backlog.forEach((v, i) => {
+      const x = xPos(i, 2) + barW / 2;
+      const y = yPos(v);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Current week arrow annotation
+    const lastX = xPos(n - 1, 0) + barGroup * 0.33;
+    const lastY = yPos(inflow[n-1]) - 14 * dpr;
+    ctx.fillStyle = '#EF4444';
+    ctx.font = `bold ${9 * dpr}px 'Segoe UI', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('▲ THIS WEEK', lastX, lastY);
+  }
+
+  // Tooltip
+  const tooltip = document.getElementById('wow-tooltip');
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const dpr  = window.devicePixelRatio;
+    const mx   = (e.clientX - rect.left) * dpr;
+    const chartW = canvas.width - (PAD.left + PAD.right) * dpr;
+    const barGroup = chartW / weeks.length;
+    const idx = Math.floor((mx - PAD.left * dpr) / barGroup);
+    if (idx >= 0 && idx < weeks.length) {
+      if (idx !== hoverIdx) { hoverIdx = idx; draw(); }
+      if (tooltip) {
+        const wk = weeks[idx], dt = dates[idx];
+        const isLast = idx === weeks.length - 1;
+        tooltip.style.display = 'block';
+        tooltip.style.left = (e.clientX + 14) + 'px';
+        tooltip.style.top  = (e.clientY - 10) + 'px';
+        tooltip.innerHTML =
+          `<strong style="color:#00A1E0">${wk}</strong>&nbsp;&nbsp;<span style="color:#9CA3AF;font-size:11px">${dt}</span>${isLast ? '&nbsp;<span style="color:#EF4444;font-size:10px">CURRENT</span>' : ''}<br/>` +
+          `<span style="color:#00A1E0">&#9646; Inflow:&nbsp;&nbsp;</span><strong>${inflow[idx]}</strong><br/>` +
+          `<span style="color:#2ECC71">&#9646; Closed:&nbsp;&nbsp;</span><strong>${closed[idx]}</strong><br/>` +
+          `<span style="color:#F59E0B">&#9646; Backlog:&nbsp;</span><strong>${backlog[idx]}</strong><br/>` +
+          `<span style="color:#9CA3AF;font-size:11px">Net: ${inflow[idx]-closed[idx]>=0?'+':''}${inflow[idx]-closed[idx]} cases</span>`;
+      }
+    } else {
+      hoverIdx = -1; draw();
+      if (tooltip) tooltip.style.display = 'none';
+    }
   });
-  container.style.alignItems = 'flex-end';
+  canvas.addEventListener('mouseleave', () => {
+    hoverIdx = -1; draw();
+    if (tooltip) tooltip.style.display = 'none';
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
 })();
 </script>
 </body>
