@@ -314,6 +314,29 @@
     <div class="section-title">Executive Overview</div>
     <div class="section-desc">Weekly snapshot — closed cases, inflow, backlog, and key health indicators for IST &amp; EMEA.</div>
 
+    <!-- ── Inflow Trend Chart — FIRST ── -->
+    <div class="card" style="margin-bottom:28px">
+      <div class="card-header">
+        16-Week Inflow Trend — W10 to W25 (Mar–Aug 2026)
+        <span class="badge" style="margin-left:auto">Hover bars for details</span>
+      </div>
+      <div class="card-body" style="padding:20px 24px 14px">
+        <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:14px;font-size:13px;font-weight:600;align-items:center">
+          <span><span style="display:inline-block;width:13px;height:13px;border-radius:3px;background:#00698A;vertical-align:middle;margin-right:6px"></span>IST Inflow</span>
+          <span><span style="display:inline-block;width:13px;height:13px;border-radius:3px;background:#8B5CF6;vertical-align:middle;margin-right:6px"></span>EMEA Inflow</span>
+          <span><span style="display:inline-block;width:13px;height:13px;border-radius:3px;background:none;border:2px dashed #2ECC71;vertical-align:middle;margin-right:6px"></span>Closed (line)</span>
+          <span style="margin-left:auto;color:var(--mgray);font-weight:400;font-size:12px">W25 = Jul 26–Aug 1 · highlighted</span>
+        </div>
+        <div id="inflow-tooltip" style="display:none;position:fixed;background:#032D60;color:white;font-size:12px;padding:10px 14px;border-radius:8px;pointer-events:none;z-index:999;box-shadow:0 4px 16px rgba(0,0,0,.35);line-height:2"></div>
+        <canvas id="inflowChart" style="width:100%;height:300px;display:block;cursor:crosshair"></canvas>
+        <div style="display:flex;margin-top:4px;font-size:10px;color:var(--mgray);padding-left:44px" id="inflow-week-labels"></div>
+        <div class="alert-box warn" style="margin-top:16px">
+          <div class="alert-icon">📈</div>
+          <div class="alert-body"><strong>Sustained high demand:</strong> Inflow held above 80/week for 4 consecutive weeks (W22–W25). This week: <strong>122 cases</strong> — highest of the year (+47% vs W24). At 1.6 cases/day/engineer the team needs <strong>15+ FTEs</strong> vs ~8 currently active.</div>
+        </div>
+      </div>
+    </div>
+
     <!-- KPI Strip -->
     <div class="kpi-strip">
       <div class="kpi-card">
@@ -987,18 +1010,235 @@ function showTab(name) {
   event.target.classList.add('active');
 }
 
-// ── Week-over-Week Interactive Chart ──
-(function() {
-  const weeks   = ['W10','W11','W12','W13','W14','W15','W16','W17','W18','W19','W20','W21','W22','W23','W24','W25'];
-  const dates   = ['Mar 8','Mar 15','Mar 22','Mar 29','Apr 5','Apr 12','Apr 19','Apr 26','May 3','May 10','May 17','May 24','May 31','Jun 28','Jul 19','Jul 26'];
-  const inflow  = [27, 59, 66, 55, 27, 44, 71, 62, 48, 48, 46, 64, 83, 94, 83, 122];
-  const closed  = [24, 52, 60, 51, 25, 40, 68, 59, 44, 45, 42, 61, 79, 90, 135, 137];
-  const backlog = [42, 65, 80, 92, 95, 105,112,118,128,135,142,150,162,178,198,251];
+// ── Shared data ──
+const WOW_WEEKS   = ['W10','W11','W12','W13','W14','W15','W16','W17','W18','W19','W20','W21','W22','W23','W24','W25'];
+const WOW_DATES   = ['Mar 8','Mar 15','Mar 22','Mar 29','Apr 5','Apr 12','Apr 19','Apr 26','May 3','May 10','May 17','May 24','May 31','Jun 28','Jul 19','Jul 26'];
+const WOW_INFLOW  = [27, 59, 66, 55, 27, 44, 71, 62, 48, 48, 46, 64, 83, 94, 83, 122];
+const WOW_INFLOW_IST  = [25, 54, 60, 50, 24, 40, 65, 57, 44, 43, 41, 58, 76, 86, 74, 111];
+const WOW_INFLOW_EMEA = [ 2,  5,  6,  5,  3,  4,  6,  5,  4,  5,  5,  6,  7,  8,  9,  11];
+const WOW_CLOSED  = [24, 52, 60, 51, 25, 40, 68, 59, 44, 45, 42, 61, 79, 90, 135, 137];
+const WOW_BACKLOG = [42, 65, 80, 92, 95, 105,112,118,128,135,142,150,162,178,198,251];
 
+// ── CHART 1: Inflow Bar Chart (stacked IST/EMEA + closed line) ──
+(function() {
+  const canvas = document.getElementById('inflowChart');
+  if (!canvas) return;
+
+  const PAD = { top: 36, right: 24, bottom: 8, left: 48 };
+  let hoverIdx = -1;
+
+  // Week labels
+  const labelsEl = document.getElementById('inflow-week-labels');
+  if (labelsEl) {
+    const n = WOW_WEEKS.length;
+    labelsEl.style.display = 'flex';
+    labelsEl.innerHTML = WOW_WEEKS.map((w, i) => {
+      const isCurrent = i === n - 1;
+      return `<span style="flex:1;text-align:center;${isCurrent ? 'color:#EF4444;font-weight:800' : 'color:#9CA3AF'}">${w}</span>`;
+    }).join('');
+  }
+
+  function resize() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width  = rect.width * window.devicePixelRatio;
+    canvas.height = 300 * window.devicePixelRatio;
+    canvas.style.width  = rect.width + 'px';
+    canvas.style.height = '300px';
+    draw();
+  }
+
+  function niceMax(val) {
+    const step = val <= 50 ? 10 : val <= 130 ? 25 : 50;
+    return Math.ceil(val / step) * step;
+  }
+
+  function draw() {
+    const dpr = window.devicePixelRatio;
+    const W = canvas.width, H = canvas.height;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+
+    const n = WOW_WEEKS.length;
+    const maxInflow  = Math.max(...WOW_INFLOW);
+    const maxClosed  = Math.max(...WOW_CLOSED);
+    const maxVal     = niceMax(Math.max(maxInflow, maxClosed));
+
+    const chartW = W - (PAD.left + PAD.right) * dpr;
+    const chartH = H - (PAD.top + PAD.bottom) * dpr;
+    const barGroup = chartW / n;
+    const barW = barGroup * 0.62;
+    const barOff = (barGroup - barW) / 2;
+
+    function xBar(i)  { return PAD.left * dpr + i * barGroup + barOff; }
+    function xMid(i)  { return PAD.left * dpr + i * barGroup + barGroup / 2; }
+    function yVal(v)  { return PAD.top * dpr + chartH - (v / maxVal) * chartH; }
+    function yBase()  { return PAD.top * dpr + chartH; }
+
+    // ── Y-axis grid + labels ──
+    const tickCount = maxVal / (maxVal <= 100 ? 25 : 25);
+    const tickStep  = maxVal <= 100 ? 25 : 25;
+    for (let t = 0; t <= maxVal; t += tickStep) {
+      const y = yVal(t);
+      // grid line
+      ctx.strokeStyle = t === 0 ? '#D1D5DB' : '#E5E7EB';
+      ctx.lineWidth = (t === 0 ? 1.5 : 1) * dpr;
+      ctx.setLineDash(t === 0 ? [] : [4 * dpr, 4 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(PAD.left * dpr, y);
+      ctx.lineTo(W - PAD.right * dpr, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // label
+      ctx.fillStyle = '#6B7280';
+      ctx.font = `${10 * dpr}px 'Segoe UI', sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.fillText(t, (PAD.left - 5) * dpr, y + 3.5 * dpr);
+    }
+
+    // Y-axis title
+    ctx.save();
+    ctx.translate(10 * dpr, (PAD.top + chartH / 2) * dpr);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = '#9CA3AF';
+    ctx.font = `${9 * dpr}px 'Segoe UI', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Cases / Week', 0, 0);
+    ctx.restore();
+
+    // ── Hover column highlight ──
+    if (hoverIdx >= 0) {
+      ctx.fillStyle = 'rgba(0,105,138,0.07)';
+      const hx = PAD.left * dpr + hoverIdx * barGroup;
+      ctx.fillRect(hx, PAD.top * dpr, barGroup, chartH);
+    }
+
+    // ── Stacked bars: EMEA on top of IST ──
+    for (let i = 0; i < n; i++) {
+      const isCurrent = i === n - 1;
+      const ist  = WOW_INFLOW_IST[i];
+      const emea = WOW_INFLOW_EMEA[i];
+      const x = xBar(i);
+
+      // IST segment (bottom)
+      const yIst = yVal(ist);
+      const hIst = yBase() - yIst;
+      ctx.fillStyle = isCurrent ? '#005573' : (hoverIdx === i ? '#00698A' : '#00698ACC');
+      ctx.beginPath();
+      ctx.roundRect(x, yIst, barW, hIst, [0, 0, 0, 0]);
+      ctx.fill();
+
+      // EMEA segment (top)
+      const yEmea = yVal(ist + emea);
+      const hEmea = yIst - yEmea;
+      ctx.fillStyle = isCurrent ? '#6D28D9' : (hoverIdx === i ? '#8B5CF6' : '#8B5CF6BB');
+      ctx.beginPath();
+      ctx.roundRect(x, yEmea, barW, hEmea, [3 * dpr, 3 * dpr, 0, 0]);
+      ctx.fill();
+
+      // Current week border
+      if (isCurrent) {
+        ctx.strokeStyle = '#EF4444';
+        ctx.lineWidth = 2 * dpr;
+        ctx.beginPath();
+        ctx.roundRect(x - dpr, yEmea - dpr, barW + 2 * dpr, hIst + hEmea + 2 * dpr, [3 * dpr, 3 * dpr, 0, 0]);
+        ctx.stroke();
+      }
+
+      // Value label on top of bar (always for current, on hover for others)
+      if (isCurrent || hoverIdx === i) {
+        const total = ist + emea;
+        ctx.fillStyle = isCurrent ? '#EF4444' : '#111827';
+        ctx.font = `bold ${10 * dpr}px 'Segoe UI', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(total, x + barW / 2, yEmea - 6 * dpr);
+      }
+    }
+
+    // ── Closed line ──
+    ctx.strokeStyle = '#2ECC71';
+    ctx.lineWidth = 2 * dpr;
+    ctx.setLineDash([6 * dpr, 3 * dpr]);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    WOW_CLOSED.forEach((v, i) => {
+      const x = xMid(i), y = yVal(v);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Closed dots
+    WOW_CLOSED.forEach((v, i) => {
+      ctx.beginPath();
+      ctx.arc(xMid(i), yVal(v), (hoverIdx === i ? 5 : 3) * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = '#2ECC71';
+      ctx.fill();
+    });
+
+    // ── "THIS WEEK" annotation ──
+    const lx = xMid(n - 1);
+    const ly = yVal(WOW_INFLOW[n - 1]) - 16 * dpr;
+    ctx.fillStyle = '#EF4444';
+    ctx.font = `bold ${9 * dpr}px 'Segoe UI', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('▲ W25 (THIS WEEK)', lx, ly);
+  }
+
+  // ── Tooltip ──
+  const tooltip = document.getElementById('inflow-tooltip');
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio;
+    const mx = (e.clientX - rect.left) * dpr;
+    const chartW = canvas.width - (PAD.left + PAD.right) * dpr;
+    const barGroup = chartW / WOW_WEEKS.length;
+    const idx = Math.floor((mx - PAD.left * dpr) / barGroup);
+    if (idx >= 0 && idx < WOW_WEEKS.length) {
+      if (idx !== hoverIdx) { hoverIdx = idx; draw(); }
+      if (tooltip) {
+        const isCurrent = idx === WOW_WEEKS.length - 1;
+        const net = WOW_INFLOW[idx] - WOW_CLOSED[idx];
+        tooltip.style.display = 'block';
+        tooltip.style.left = (e.clientX + 16) + 'px';
+        tooltip.style.top  = (e.clientY - 10) + 'px';
+        tooltip.innerHTML =
+          `<strong style="color:#00A1E0;font-size:13px">${WOW_WEEKS[idx]}</strong>&nbsp;&nbsp;<span style="color:#9CA3AF">${WOW_DATES[idx]}</span>${isCurrent ? '&nbsp;<span style="color:#EF4444;font-weight:800">◀ CURRENT</span>' : ''}<br/>` +
+          `<span style="color:#00698A">▮ IST Inflow:&nbsp;&nbsp;&nbsp;</span><strong>${WOW_INFLOW_IST[idx]}</strong><br/>` +
+          `<span style="color:#8B5CF6">▮ EMEA Inflow:&nbsp;</span><strong>${WOW_INFLOW_EMEA[idx]}</strong><br/>` +
+          `<span style="color:#60A5FA">▮ Total Inflow:&nbsp;</span><strong>${WOW_INFLOW[idx]}</strong><br/>` +
+          `<span style="color:#2ECC71">▮ Closed:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span><strong>${WOW_CLOSED[idx]}</strong><br/>` +
+          `<hr style="border-color:rgba(255,255,255,.2);margin:4px 0"/>` +
+          `<span style="color:${net >= 0 ? '#FCA5A5' : '#6EE7B7'};font-size:11px">Net backlog change: ${net >= 0 ? '+' : ''}${net} cases</span>`;
+      }
+    } else {
+      if (hoverIdx !== -1) { hoverIdx = -1; draw(); }
+      if (tooltip) tooltip.style.display = 'none';
+    }
+  });
+  canvas.addEventListener('mouseleave', () => {
+    hoverIdx = -1; draw();
+    if (tooltip) tooltip.style.display = 'none';
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+})();
+
+// ── CHART 2: WoW grouped chart (backlog tab) ──
+(function() {
   const canvas = document.getElementById('wowChart');
   if (!canvas) return;
 
-  // Set physical pixel size
+  const PAD = { top: 28, right: 20, bottom: 8, left: 48 };
+  let hoverIdx = -1;
+
+  const labelsEl = document.getElementById('wow-week-labels');
+  if (labelsEl) {
+    labelsEl.innerHTML = WOW_WEEKS.map((w, i) =>
+      `<span style="flex:1;text-align:center;${i===WOW_WEEKS.length-1?'color:#EF4444;font-weight:700':''}">${w}</span>`
+    ).join('');
+  }
+
   function resize() {
     const rect = canvas.parentElement.getBoundingClientRect();
     canvas.width  = rect.width * window.devicePixelRatio;
@@ -1008,87 +1248,54 @@ function showTab(name) {
     draw();
   }
 
-  // Build week labels row
-  const labelsEl = document.getElementById('wow-week-labels');
-  if (labelsEl) {
-    labelsEl.innerHTML = weeks.map((w,i) =>
-      `<span style="flex:1;text-align:center;${i===weeks.length-1?'color:#EF4444;font-weight:700':''}">${w}</span>`
-    ).join('');
-  }
-
-  const COLORS = { inflow:'#00A1E0', closed:'#2ECC71', backlog:'#F59E0B', current:'#EF4444' };
-  const PAD = { top: 28, right: 20, bottom: 12, left: 44 };
-  let hoverIdx = -1;
-
   function draw() {
     const dpr = window.devicePixelRatio;
     const W = canvas.width, H = canvas.height;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, W, H);
-
+    const n = WOW_WEEKS.length;
+    const maxVal = Math.ceil(Math.max(...WOW_INFLOW, ...WOW_CLOSED, ...WOW_BACKLOG) / 50) * 50;
     const chartW = W - (PAD.left + PAD.right) * dpr;
     const chartH = H - (PAD.top + PAD.bottom) * dpr;
-    const n = weeks.length;
-    const allVals = [...inflow, ...closed, ...backlog];
-    const maxVal = Math.max(...allVals);
-    const minVal = 0;
-    const range = maxVal - minVal;
-
     const barGroup = chartW / n;
     const barW = barGroup * 0.22;
     const gap  = barGroup * 0.04;
 
     function xPos(i, b) { return PAD.left * dpr + i * barGroup + b * (barW + gap) + gap; }
-    function yPos(v)     { return PAD.top * dpr + chartH - ((v - minVal) / range) * chartH; }
+    function yPos(v)     { return PAD.top * dpr + chartH - (v / maxVal) * chartH; }
 
-    // Grid lines
-    ctx.strokeStyle = '#E5E7EB';
-    ctx.lineWidth = dpr;
-    ctx.setLineDash([4 * dpr, 4 * dpr]);
-    const ticks = [0, 50, 100, 150, 200, 250];
+    const ticks = [0, 50, 100, 150, 200, 250, 300].filter(t => t <= maxVal);
     ticks.forEach(t => {
-      if (t > maxVal) return;
       const y = yPos(t);
-      ctx.beginPath();
-      ctx.moveTo(PAD.left * dpr, y);
-      ctx.lineTo(W - PAD.right * dpr, y);
-      ctx.stroke();
+      ctx.strokeStyle = t === 0 ? '#D1D5DB' : '#E5E7EB';
+      ctx.lineWidth = dpr;
+      ctx.setLineDash(t === 0 ? [] : [4 * dpr, 4 * dpr]);
+      ctx.beginPath(); ctx.moveTo(PAD.left * dpr, y); ctx.lineTo(W - PAD.right * dpr, y); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = '#9CA3AF';
       ctx.font = `${10 * dpr}px 'Segoe UI', sans-serif`;
       ctx.textAlign = 'right';
-      ctx.fillText(t, (PAD.left - 4) * dpr, y + 3 * dpr);
-      ctx.setLineDash([4 * dpr, 4 * dpr]);
+      ctx.fillText(t, (PAD.left - 5) * dpr, y + 3.5 * dpr);
     });
-    ctx.setLineDash([]);
 
-    // Hover highlight column
     if (hoverIdx >= 0) {
       ctx.fillStyle = 'rgba(0,161,224,0.07)';
-      ctx.fillRect(xPos(hoverIdx, 0) - gap, PAD.top * dpr, barGroup, chartH);
+      ctx.fillRect(PAD.left * dpr + hoverIdx * barGroup, PAD.top * dpr, barGroup, chartH);
     }
 
-    // Bars — 3 per week: inflow, closed, backlog
     const series = [
-      { data: inflow,  color: COLORS.inflow },
-      { data: closed,  color: COLORS.closed },
-      { data: backlog, color: COLORS.backlog },
+      { data: WOW_INFLOW,  color: '#00A1E0' },
+      { data: WOW_CLOSED,  color: '#2ECC71' },
+      { data: WOW_BACKLOG, color: '#F59E0B' },
     ];
-
     series.forEach((s, si) => {
       s.data.forEach((v, i) => {
         const isLast = i === n - 1;
-        const x = xPos(i, si);
-        const y = yPos(v);
-        const h = yPos(0) - y;
-        // bar
+        const x = xPos(i, si), y = yPos(v), h = yPos(0) - y;
         ctx.fillStyle = isLast
           ? (si === 0 ? '#EF4444' : si === 1 ? '#16A34A' : '#D97706')
-          : s.color + (hoverIdx === i ? 'FF' : 'CC');
-        ctx.beginPath();
-        ctx.roundRect(x, y, barW, h, [2 * dpr, 2 * dpr, 0, 0]);
-        ctx.fill();
-        // value label on hover
+          : s.color + (hoverIdx === i ? 'FF' : 'BB');
+        ctx.beginPath(); ctx.roundRect(x, y, barW, h, [2 * dpr, 2 * dpr, 0, 0]); ctx.fill();
         if (hoverIdx === i) {
           ctx.fillStyle = '#111827';
           ctx.font = `bold ${9 * dpr}px 'Segoe UI', sans-serif`;
@@ -1099,61 +1306,45 @@ function showTab(name) {
     });
 
     // Backlog trend line
-    ctx.strokeStyle = COLORS.backlog;
-    ctx.lineWidth = 1.5 * dpr;
-    ctx.setLineDash([5 * dpr, 3 * dpr]);
+    ctx.strokeStyle = '#F59E0B'; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([5 * dpr, 3 * dpr]);
     ctx.beginPath();
-    backlog.forEach((v, i) => {
-      const x = xPos(i, 2) + barW / 2;
-      const y = yPos(v);
-      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.setLineDash([]);
+    WOW_BACKLOG.forEach((v, i) => { const x = xPos(i, 2) + barW / 2, y = yPos(v); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+    ctx.stroke(); ctx.setLineDash([]);
 
-    // Current week arrow annotation
     const lastX = xPos(n - 1, 0) + barGroup * 0.33;
-    const lastY = yPos(inflow[n-1]) - 14 * dpr;
     ctx.fillStyle = '#EF4444';
     ctx.font = `bold ${9 * dpr}px 'Segoe UI', sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText('▲ THIS WEEK', lastX, lastY);
+    ctx.fillText('▲ THIS WEEK', lastX, yPos(WOW_INFLOW[n - 1]) - 14 * dpr);
   }
 
-  // Tooltip
   const tooltip = document.getElementById('wow-tooltip');
   canvas.addEventListener('mousemove', (e) => {
     const rect = canvas.getBoundingClientRect();
-    const dpr  = window.devicePixelRatio;
-    const mx   = (e.clientX - rect.left) * dpr;
-    const chartW = canvas.width - (PAD.left + PAD.right) * dpr;
-    const barGroup = chartW / weeks.length;
+    const dpr = window.devicePixelRatio;
+    const mx = (e.clientX - rect.left) * dpr;
+    const barGroup = (canvas.width - (PAD.left + PAD.right) * dpr) / WOW_WEEKS.length;
     const idx = Math.floor((mx - PAD.left * dpr) / barGroup);
-    if (idx >= 0 && idx < weeks.length) {
+    if (idx >= 0 && idx < WOW_WEEKS.length) {
       if (idx !== hoverIdx) { hoverIdx = idx; draw(); }
       if (tooltip) {
-        const wk = weeks[idx], dt = dates[idx];
-        const isLast = idx === weeks.length - 1;
+        const net = WOW_INFLOW[idx] - WOW_CLOSED[idx];
         tooltip.style.display = 'block';
         tooltip.style.left = (e.clientX + 14) + 'px';
         tooltip.style.top  = (e.clientY - 10) + 'px';
         tooltip.innerHTML =
-          `<strong style="color:#00A1E0">${wk}</strong>&nbsp;&nbsp;<span style="color:#9CA3AF;font-size:11px">${dt}</span>${isLast ? '&nbsp;<span style="color:#EF4444;font-size:10px">CURRENT</span>' : ''}<br/>` +
-          `<span style="color:#00A1E0">&#9646; Inflow:&nbsp;&nbsp;</span><strong>${inflow[idx]}</strong><br/>` +
-          `<span style="color:#2ECC71">&#9646; Closed:&nbsp;&nbsp;</span><strong>${closed[idx]}</strong><br/>` +
-          `<span style="color:#F59E0B">&#9646; Backlog:&nbsp;</span><strong>${backlog[idx]}</strong><br/>` +
-          `<span style="color:#9CA3AF;font-size:11px">Net: ${inflow[idx]-closed[idx]>=0?'+':''}${inflow[idx]-closed[idx]} cases</span>`;
+          `<strong style="color:#00A1E0">${WOW_WEEKS[idx]}</strong>&nbsp;&nbsp;<span style="color:#9CA3AF">${WOW_DATES[idx]}</span><br/>` +
+          `<span style="color:#00A1E0">▮ Inflow:&nbsp;&nbsp;</span><strong>${WOW_INFLOW[idx]}</strong><br/>` +
+          `<span style="color:#2ECC71">▮ Closed:&nbsp;&nbsp;</span><strong>${WOW_CLOSED[idx]}</strong><br/>` +
+          `<span style="color:#F59E0B">▮ Backlog:&nbsp;</span><strong>${WOW_BACKLOG[idx]}</strong><br/>` +
+          `<span style="color:#9CA3AF;font-size:11px">Net: ${net >= 0 ? '+' : ''}${net}</span>`;
       }
     } else {
-      hoverIdx = -1; draw();
+      if (hoverIdx !== -1) { hoverIdx = -1; draw(); }
       if (tooltip) tooltip.style.display = 'none';
     }
   });
-  canvas.addEventListener('mouseleave', () => {
-    hoverIdx = -1; draw();
-    if (tooltip) tooltip.style.display = 'none';
-  });
-
+  canvas.addEventListener('mouseleave', () => { hoverIdx = -1; draw(); if (tooltip) tooltip.style.display = 'none'; });
   window.addEventListener('resize', resize);
   resize();
 })();
